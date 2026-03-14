@@ -129,14 +129,14 @@ end
 ---@param opts AlignOptions?
 local function align(pattern, opts)
     opts = opts or {}
-    local sr, sc, er, ec
+    local start_r, start_c, end_r, end_c
     if opts.marks then
-        sr, sc, er, ec = opts.marks.sr, opts.marks.sc, opts.marks.er, opts.marks.ec
+        start_r, start_c, end_r, end_c = opts.marks.sr, opts.marks.sc, opts.marks.er, opts.marks.ec
     else
-        _, sr, sc, _ = unpack(vim.fn.getpos('v') or {0, 0, 0, 0})
-        _, er, ec, _ = unpack(vim.fn.getcurpos())
-        if sr > er or (sr == er and sc > ec) then
-            sr, sc, er, ec = er, ec, sr, sc
+        _, start_r, start_c, _ = unpack(vim.fn.getpos('v') or {0, 0, 0, 0})
+        _, end_r, end_c, _ = unpack(vim.fn.getcurpos())
+        if start_r > end_r or (start_r == end_r and start_c > end_c) then
+            start_r, start_c, end_r, end_c = end_r, end_c, start_r, start_c
         end
     end
 
@@ -145,10 +145,10 @@ local function align(pattern, opts)
     local mode_vb = mode == ''
 
     if opts.preview and opts.marks then
-        highlight(sr, sc, er, ec)
+        highlight(start_r, start_c, end_r, end_c)
     end
 
-    if sr == ec then
+    if start_r == end_c then
         return
     end
 
@@ -158,21 +158,21 @@ local function align(pattern, opts)
     opts.reverse = not not opts.reverse
     opts.preview = not not opts.preview
 
-    if er < sr then
-        er, sr = sr, er
+    if end_r < start_r then
+        end_r, start_r = start_r, end_r
     end
 
     local target = 0
     local positions = {}
 
-    local lines = vim.api.nvim_buf_get_lines(0, sr - 1, er, true)
+    local lines = vim.api.nvim_buf_get_lines(0, start_r - 1, end_r, true)
 
     if not lines then
         return
     end
 
-    local loc = math.min(sc, ec)
-    local hic = math.max(sc, ec)
+    local low_c = math.min(start_c, end_c)
+    local high_c = math.max(start_c, end_c)
 
     if opts.regex then
         local noerr, re = pcall(vim.regex, pattern)
@@ -183,76 +183,80 @@ local function align(pattern, opts)
             return
         end
 
-        for i = sr, er do
-            local line = lines[i - sr + 1]
+        for i = start_r, end_r do
+            local line = lines[i - start_r + 1]
             if not line then
                 break
             end
 
-            local s, e
-            if (mode_vb or (i == sr and mode_v)) then
-                local offset = (mode_vb and loc or sc) - 1
+            local start, e
+            if (mode_vb or (i == start_r and mode_v)) then
+                local offset = (mode_vb and low_c or start_c) - 1
                 local match
                 noerr, match = pcall(function() return { re:match_line(0, i - 1, offset) } --[[@as (integer?)[] ]] end)
                 if not noerr then
                     goto continue
                 end
-                s, e = unpack(match)
-                if s ~= nil and e ~= nil then
-                    s = s + offset
+                start, e = unpack(match)
+                if start ~= nil and e ~= nil then
+                    start = start + offset
                     e = e + offset
                 end
             else
-                s, e = re:match_str(line) --[[@as integer?, integer?]]
+                start, e = re:match_str(line) --[[@as integer?, integer?]]
             end
 
-            if s == nil or e == nil then
+            if start == nil or e == nil then
                 goto continue
             end
 
-            s = s + 1
-            if mode_v and ((i == er and ec < e) or (i == sr and sc > s)) then
+            start = start + 1
+            if mode_v and ((i == end_r and end_c < e) or (i == start_r and start_c > start)) then
                 goto continue
             end
 
-            if mode_vb and (hic < e or loc > s) then
+            if mode_vb and (high_c < e or low_c > start) then
                 goto continue
             end
 
-            local visual_start = vim.fn.strdisplaywidth(line:sub(0, s))
-            table.insert(positions, { i, visual_start })
+            local visual_start = vim.fn.strdisplaywidth(line:sub(0, start))
+            local visual_start2 = visual_start
+            local start2 = start
             if opts.reverse then
-                for j = s - 1, 1, -1 do
-                    if line:sub(j, j) == " " then
-                        s = j
-                        visual_start = vim.fn.strdisplaywidth(line:sub(0, s))
+                for j = start2 - 1, 1, -1 do
+                    if line:sub(j, j) == "\t" or line:sub(j, j) == " " then
+                        start2 = j
+                        visual_start2 = vim.fn.strdisplaywidth(line:sub(0, start2))
                     else
                         break
                     end
                 end
             end
-            target = math.max(target, visual_start --[[@as integer]])
+            local my_actual_target = start2
+            table.insert(positions, { i, visual_start, start, my_actual_target, visual_start2 })
+            target = math.max(target, visual_start2 --[[@as integer]])
 
             ::continue::
         end
     else
-        for i = sr, er do
-            local line = lines[i - sr + 1]
+        for i = start_r, end_r do
+            local line = lines[i - start_r + 1]
             if not line then
                 break
             end
 
-            local start = (mode_vb or (i == sr and mode_v)) and line:find(pattern, mode_vb and loc or sc, true) or line:find(pattern, nil, true)
+            local start = (mode_vb or (i == start_r and mode_v)) and line:find(pattern, mode_vb and low_c or start_c, true) or line:find(pattern, nil, true)
             local visual_start = vim.fn.strdisplaywidth(line:sub(0, start))
 
             if start then
-                if i == er and ec < visual_start + #pattern - 1 and mode_v then
+                if i == end_r and end_c < visual_start + #pattern - 1 and mode_v then
                     goto continue
                 end
-                if mode_vb and (hic < visual_start + #pattern -1 or loc > visual_start) then
+                if mode_vb and (high_c < visual_start + #pattern -1 or low_c > visual_start) then
                     goto continue
                 end
-                table.insert(positions, { i, visual_start })
+                -- NOTE(lite) This zero needs to change to match the other clause
+                table.insert(positions, { i, visual_start, start, 0 })
                 if opts.reverse then
                     for j = start - 1, 1, -1 do
                         if line:sub(j, j) == " " then
@@ -276,19 +280,22 @@ local function align(pattern, opts)
     if target == 0 or #positions == 0 then
         return
     end
-
+    -- nvim_buf_set_lines({buffer}, {start}, {end}, {strict_indexing}, {replacement})
     for _, pos in ipairs(positions) do
-        local r, c = unpack(pos)
-        local curr = lines[r - sr + 1]
-        if c <= target then
-            vim.api.nvim_buf_set_lines(0, r - 1, r, true, {str_insert(curr, c, (' '):rep(target - c + (opts.reverse and 1 or 0)))})
+        local row, visual_col, actual_col, my_target, visual_col_trimmed_reverse = unpack(pos)
+        local current_line = lines[row - start_r + 1]
+        if visual_col <= target then
+            vim.api.nvim_buf_set_lines(0, row - 1, row, true, {str_insert(current_line, actual_col, (' '):rep(target - visual_col + (opts.reverse and 1 or 0)))})
         else
-            vim.api.nvim_buf_set_lines(0, r - 1, r, true, {string.sub(curr, 1, target) .. string.sub(curr, c)})
+            vim.api.nvim_buf_set_lines(0, row - 1, row, true, {
+                string.sub(current_line, 1, my_target) .. (' '):rep(target - visual_col_trimmed_reverse) .. string.sub(current_line, actual_col)
+            })
+            -- vim.api.nvim_buf_set_lines(0, row - 1, row, true, {'('..string.sub(current_line, 1, my_target).. ')' .. '|'..(' '):rep(target - my_target) .. '|' .. '('.. string.sub(current_line, actual_col)..')'})
         end
     end
 
     if opts.preview and opts.marks then
-        highlight(sr, sc, er, ec)
+        highlight(start_r, start_c, end_r, end_c)
     end
 
     if not opts.preview and opts.callback then
